@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - name: Isolated Python environment
+        run: |
+          uv venv --seed --managed-python --python 3.15 "$RUNNER_TEMP/relay-venv"
+          echo "$RUNNER_TEMP/relay-venv/bin" >> "$GITHUB_PATH"
+      - name: Install locked dependencies with hash verification
+        run: pip install --require-hashes -r requirements.lock -r requirements-ci.lock
+      - name: Lint (ruff check)
+        run: ruff check relay tests --output-format=concise
+      - name: Format check (ruff format)
+        run: ruff format --check relay tests
+      - name: Type check (mypy)
+        run: mypy relay tests
+      - name: Test suite with coverage
+        run: pytest --cov=relay --cov-report=term-missing --cov-fail-under=90
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate Compose
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Build container image
+        run: docker build --tag staffeta-push-relay:ci .
+      - name: Security gate (Trivy, HIGH/CRITICAL with fix)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: staffeta-push-relay:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Smoke test /healthz
+        run: |
+          docker run -d --name relay-smoke -p 127.0.0.1:18095:8000 \
+            -e RELAY_DRY_RUN=true -e RELAY_TOKENS=smoke:smoke-token staffeta-push-relay:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18095/healthz | grep -q '"ok":true'; then
+              echo "Relay healthy"
+              docker rm -f relay-smoke >/dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs relay-smoke
+          docker rm -f relay-smoke >/dev/null || true
+          exit 1

@@ -1,0 +1,23 @@
+name: staffeta-push-relay
+
+services:
+  relay:
+    image: ghcr.io/katschko-it/staffeta-push-relay:${RELAY_VERSION:-latest}
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${HTTP_BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-8095}:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
