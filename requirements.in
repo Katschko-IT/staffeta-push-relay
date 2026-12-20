@@ -1,4 +1,4 @@
 cryptography>=50.0.0
-httpx[http2]>=0.28.0
+httpx[http2]>=0.29.0
 starlette>=0.52.0
 uvicorn>=0.40.0
